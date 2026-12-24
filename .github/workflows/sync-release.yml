@@ -185,16 +185,20 @@ jobs:
           rm -f "$RUNNER_TEMP/st-release.jks"
           ls -la "$OUT"
 
-      - name: Create GitHub Release
+      - name: Create or update GitHub Release
         if: steps.decide.outputs.do_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VER="${{ steps.ver.outputs.version }}"
-          gh release delete "v$VER" --yes --cleanup-tag 2>/dev/null || true
-          sleep 2
-          gh release create "v$VER" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "v$VER" \
-            --notes "从上游 tlknightl/jiuguan 同步构建：墨蓝底 SillyTavern 图标，应用名「酒馆」，独立包名 com.sillytavern.viewer.own，自有密钥签名。" \
-            "SillyTavernViewer-v$VER.apk"
+          APK="SillyTavernViewer-v$VER.apk"
+          if gh release view "v$VER" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "release v$VER already exists, overwriting APK asset"
+            gh release upload "v$VER" -R "$GITHUB_REPOSITORY" "$APK" --clobber
+          else
+            gh release create "v$VER" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "v$VER" \
+              --notes "从上游 tlknightl/jiuguan 同步构建：墨蓝底 SillyTavern 图标，应用名「酒馆」，独立包名 com.sillytavern.viewer.own，自有密钥签名。" \
+              "$APK"
+          fi
