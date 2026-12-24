@@ -133,7 +133,7 @@ jobs:
           sp = res / "values" / "strings.xml"
           c = sp.read_text(encoding="utf-8")
           c2, n = re.subn(r'<string name="app_name">.*?</string>',
-                          '<string name="app_name">酒馆</string>', c, count=1, flags=re.DOTALL)
+                          '<string name="app_name">SillyTavern Viewer</string>', c, count=1, flags=re.DOTALL)
           assert n == 1, "app_name not found"
           sp.write_text(c2, encoding="utf-8")
 
@@ -143,7 +143,7 @@ jobs:
                           'applicationId = "com.sillytavern.viewer.own"', g, count=1)
           assert m == 1, "applicationId not found"
           gp.write_text(g2, encoding="utf-8")
-          print("branding applied: ink-blue icon + name 酒馆 + package com.sillytavern.viewer.own")
+          print("branding applied: ink-blue icon + name SillyTavern Viewer + package com.sillytavern.viewer.own")
           PY
 
       - name: Set up JDK 17
@@ -199,6 +199,6 @@ jobs:
             gh release create "v$VER" \
               --repo "$GITHUB_REPOSITORY" \
               --title "v$VER" \
-              --notes "从上游 tlknightl/jiuguan 同步构建：墨蓝底 SillyTavern 图标，应用名「酒馆」，独立包名 com.sillytavern.viewer.own，自有密钥签名。" \
+              --notes "从上游 tlknightl/jiuguan 同步构建：墨蓝底 SillyTavern 图标，应用名 SillyTavern Viewer，独立包名 com.sillytavern.viewer.own，自有密钥签名。" \
               "$APK"
           fi
