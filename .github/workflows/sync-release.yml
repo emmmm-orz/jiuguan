@@ -1,0 +1,177 @@
+name: Sync Upstream & Release APK
+
+on:
+  push:
+    branches: [1beta]
+  schedule:
+    - cron: '30 21 * * *'  # 每天北京时间 05:30 检查上游
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: '版本未变化也强制重新出包发版'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  sync-and-release:
+    name: Sync upstream and build signed release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: 1beta
+
+      - name: Sync upstream 1beta (rebase)
+        run: |
+          git config user.name "emmmm-orz"
+          git config user.email "18168653336@163.com"
+          git remote add upstream https://github.com/tlknightl/jiuguan.git
+          git fetch upstream 1beta
+          if git rebase upstream/1beta; then
+            echo "rebase ok"
+          else
+            git rebase --abort
+            echo "::error::rebase conflict with upstream, manual sync required"
+            exit 1
+          fi
+          git push origin 1beta
+
+      - name: Read version
+        id: ver
+        run: |
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "version is $VER"
+
+      - name: Check existing release
+        id: rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.ver.outputs.version }}" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Decide whether to release
+        id: decide
+        run: |
+          FORCE='${{ github.event.inputs.force_release }}'
+          EXISTS='${{ steps.rel.outputs.exists }}'
+          if [ "$FORCE" = "true" ] || [ "$EXISTS" = "false" ]; then DO=true; else DO=false; fi
+          echo "do_release=$DO" >> "$GITHUB_OUTPUT"
+          echo "do_release=$DO"
+
+      - name: Apply branding (SillyTavern logo + app name)
+        if: steps.decide.outputs.do_release == 'true'
+        run: |
+          pip install --quiet Pillow
+          python3 - <<'PY'
+          import io, re, urllib.request
+          from pathlib import Path
+          from PIL import Image, ImageDraw, ImageOps
+          LOGO_URL = "https://raw.githubusercontent.com/SillyTavern/SillyTavern/release/public/img/logo.png"
+          res = Path("app/src/main/res")
+          data = urllib.request.urlopen(LOGO_URL, timeout=30).read()
+          src = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGBA")
+          square = ImageOps.fit(src, (512, 512), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+          # 自适应图标前景 432x432，safe 模式内容区 310
+          fg = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
+          inner = square.resize((310, 310), Image.Resampling.LANCZOS)
+          off = (432 - 310) // 2
+          fg.paste(inner, (off, off), inner)
+          (res / "drawable-xxxhdpi").mkdir(parents=True, exist_ok=True)
+          fg.save(res / "drawable-xxxhdpi" / "ic_launcher_foreground.png", "PNG")
+          (res / "drawable").mkdir(parents=True, exist_ok=True)
+          (res / "drawable" / "ic_launcher_background.xml").write_text(
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+              '    android:width="108dp" android:height="108dp"\n'
+              '    android:viewportWidth="108" android:viewportHeight="108">\n'
+              '    <path android:fillColor="#FFFFFF"\n'
+              '        android:pathData="M0,0 L108,0 L108,108 L0,108 Z" />\n'
+              '</vector>\n', encoding="utf-8")
+          base = Image.new("RGBA", (512, 512), (255, 255, 255, 255))
+          base.paste(square, (0, 0), square)
+          nodpi = res / "drawable-nodpi"
+          nodpi.mkdir(parents=True, exist_ok=True)
+          base.resize((432, 432), Image.Resampling.LANCZOS).save(nodpi / "ic_launcher.png", "PNG")
+          base.resize((432, 432), Image.Resampling.LANCZOS).save(nodpi / "ic_launcher_fg.png", "PNG")
+          for folder, sz in {"mipmap-mdpi": 48, "mipmap-hdpi": 72, "mipmap-xhdpi": 96,
+                             "mipmap-xxhdpi": 144, "mipmap-xxxhdpi": 192}.items():
+              d = res / folder
+              d.mkdir(parents=True, exist_ok=True)
+              base.resize((sz, sz), Image.Resampling.LANCZOS).save(d / "ic_launcher.png", "PNG")
+              mask = Image.new("L", (sz * 4, sz * 4), 0)
+              ImageDraw.Draw(mask).ellipse((0, 0, sz * 4 - 1, sz * 4 - 1), fill=255)
+              mask = mask.resize((sz, sz), Image.Resampling.LANCZOS)
+              sq = base.resize((sz, sz), Image.Resampling.LANCZOS)
+              rd = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+              rd.paste(sq, (0, 0), mask)
+              rd.save(d / "ic_launcher_round.png", "PNG")
+          sp = res / "values" / "strings.xml"
+          c = sp.read_text(encoding="utf-8")
+          c2, n = re.subn(r'<string name="app_name">.*?</string>',
+                          '<string name="app_name">酒馆</string>', c, count=1, flags=re.DOTALL)
+          assert n == 1, "app_name not found"
+          sp.write_text(c2, encoding="utf-8")
+          print("branding applied: SillyTavern logo + app name 酒馆")
+          PY
+
+      - name: Set up JDK 17
+        if: steps.decide.outputs.do_release == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle
+        if: steps.decide.outputs.do_release == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build release APK
+        if: steps.decide.outputs.do_release == 'true'
+        run: gradle assembleRelease --stacktrace
+
+      - name: Re-sign APK with private key
+        if: steps.decide.outputs.do_release == 'true'
+        env:
+          KS_B64: ${{ secrets.ST_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ST_KEYSTORE_PASS }}
+          KEY_PASS: ${{ secrets.ST_KEY_PASS }}
+        run: |
+          set -e
+          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/st-release.jks"
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          BT=$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
+          test -n "$BT" && test -x "$BT/apksigner" || { echo "::error::apksigner not found under $SDK"; exit 1; }
+          OUT="SillyTavernViewer-v${{ steps.ver.outputs.version }}.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/st-release.jks" \
+            --ks-pass "pass:$KS_PASS" --ks-key-alias stviewer --key-pass "pass:$KEY_PASS" \
+            --out "$OUT" "$APK"
+          "$BT/apksigner" verify --print-certs "$OUT" | head -n 5
+          rm -f "$RUNNER_TEMP/st-release.jks"
+          ls -la "$OUT"
+
+      - name: Create GitHub Release
+        if: steps.decide.outputs.do_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.ver.outputs.version }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "v${{ steps.ver.outputs.version }}" \
+            --notes "从上游 tlknightl/jiuguan 同步构建：SillyTavern 官方图标，应用名「酒馆」，自有密钥签名。" \
+            "SillyTavernViewer-v${{ steps.ver.outputs.version }}.apk"

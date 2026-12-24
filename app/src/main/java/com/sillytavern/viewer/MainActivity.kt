@@ -220,12 +220,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         private const val KEY_AUTO_LOGIN_HTTP_AUTH = "auto_login_http_auth"
 
         // 内置 GitHub 官方仓库与版本更新检测（不走第三方镜像）
-        private const val GITHUB_REPO_URL = "https://github.com/tlknightl/jiuguan"
-        private const val GITHUB_RELEASES_LATEST_URL = "https://github.com/tlknightl/jiuguan/releases/latest"
+        private const val GITHUB_REPO_URL = "https://github.com/emmmm-orz/jiuguan"
+        private const val GITHUB_RELEASES_LATEST_URL = "https://github.com/emmmm-orz/jiuguan/releases/latest"
         // latest 接口不受列表缓存影响，但会忽略 prerelease（预发行）版本
-        private const val GITHUB_API_LATEST_RELEASE = "https://api.github.com/repos/tlknightl/jiuguan/releases/latest"
+        private const val GITHUB_API_LATEST_RELEASE = "https://api.github.com/repos/emmmm-orz/jiuguan/releases/latest"
         // 列表接口能拿到 beta 等预发行版本，但 GitHub 侧存在几分钟列表缓存延迟；两路合并取最高版本最稳妥
-        private const val GITHUB_API_RELEASES_LIST = "https://api.github.com/repos/tlknightl/jiuguan/releases?per_page=30"
+        private const val GITHUB_API_RELEASES_LIST = "https://api.github.com/repos/emmmm-orz/jiuguan/releases?per_page=30"
         private const val KEY_AUTO_CHECK_UPDATE = "auto_check_update"
         private const val KEY_IGNORED_UPDATE_VERSION = "ignored_update_version"
         private const val KEY_PENDING_INSTALL_APK_PATH = "pending_install_apk_path"
