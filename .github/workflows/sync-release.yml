@@ -70,7 +70,7 @@ jobs:
           echo "do_release=$DO" >> "$GITHUB_OUTPUT"
           echo "do_release=$DO"
 
-      - name: Apply branding (SillyTavern logo + app name)
+      - name: Apply branding (ink-blue icon + app name + own package id)
         if: steps.decide.outputs.do_release == 'true'
         run: |
           pip install --quiet Pillow
@@ -81,12 +81,20 @@ jobs:
           LOGO_URL = "https://raw.githubusercontent.com/SillyTavern/SillyTavern/release/public/img/logo.png"
           res = Path("app/src/main/res")
           data = urllib.request.urlopen(LOGO_URL, timeout=30).read()
-          src = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGBA")
-          square = ImageOps.fit(src, (512, 512), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
-          # 自适应图标前景 432x432，safe 模式内容区 310
+          logo = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGBA")
+          bbox = logo.getbbox()
+          src = logo.crop(bbox) if bbox else logo
+          side = max(src.width, src.height)
+          sq = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+          sq.paste(src, ((side - src.width) // 2, (side - src.height) // 2), src)
+
+          BG = (18, 34, 56, 255)
+          BG_HEX = "#122238"
+
+          # 自适应前景：内容收进 252/432=58%，小于 61% 安全区，走线端点不裁切
           fg = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
-          inner = square.resize((310, 310), Image.Resampling.LANCZOS)
-          off = (432 - 310) // 2
+          inner = sq.resize((252, 252), Image.Resampling.LANCZOS)
+          off = (432 - 252) // 2
           fg.paste(inner, (off, off), inner)
           (res / "drawable-xxxhdpi").mkdir(parents=True, exist_ok=True)
           fg.save(res / "drawable-xxxhdpi" / "ic_launcher_foreground.png", "PNG")
@@ -96,11 +104,15 @@ jobs:
               '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
               '    android:width="108dp" android:height="108dp"\n'
               '    android:viewportWidth="108" android:viewportHeight="108">\n'
-              '    <path android:fillColor="#FFFFFF"\n'
+              '    <path android:fillColor="' + BG_HEX + '"\n'
               '        android:pathData="M0,0 L108,0 L108,108 L0,108 Z" />\n'
               '</vector>\n', encoding="utf-8")
-          base = Image.new("RGBA", (512, 512), (255, 255, 255, 255))
-          base.paste(square, (0, 0), square)
+
+          # 传统图标：墨蓝底 512，内容 336 居中，圆形遮罩内完整
+          base = Image.new("RGBA", (512, 512), BG)
+          im = sq.resize((336, 336), Image.Resampling.LANCZOS)
+          o = (512 - 336) // 2
+          base.paste(im, (o, o), im)
           nodpi = res / "drawable-nodpi"
           nodpi.mkdir(parents=True, exist_ok=True)
           base.resize((432, 432), Image.Resampling.LANCZOS).save(nodpi / "ic_launcher.png", "PNG")
@@ -109,21 +121,29 @@ jobs:
                              "mipmap-xxhdpi": 144, "mipmap-xxxhdpi": 192}.items():
               d = res / folder
               d.mkdir(parents=True, exist_ok=True)
-              base.resize((sz, sz), Image.Resampling.LANCZOS).save(d / "ic_launcher.png", "PNG")
+              s_img = base.resize((sz, sz), Image.Resampling.LANCZOS)
+              s_img.save(d / "ic_launcher.png", "PNG")
               mask = Image.new("L", (sz * 4, sz * 4), 0)
               ImageDraw.Draw(mask).ellipse((0, 0, sz * 4 - 1, sz * 4 - 1), fill=255)
               mask = mask.resize((sz, sz), Image.Resampling.LANCZOS)
-              sq = base.resize((sz, sz), Image.Resampling.LANCZOS)
               rd = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-              rd.paste(sq, (0, 0), mask)
+              rd.paste(s_img, (0, 0), mask)
               rd.save(d / "ic_launcher_round.png", "PNG")
+
           sp = res / "values" / "strings.xml"
           c = sp.read_text(encoding="utf-8")
           c2, n = re.subn(r'<string name="app_name">.*?</string>',
                           '<string name="app_name">酒馆</string>', c, count=1, flags=re.DOTALL)
           assert n == 1, "app_name not found"
           sp.write_text(c2, encoding="utf-8")
-          print("branding applied: SillyTavern logo + app name 酒馆")
+
+          gp = Path("app/build.gradle.kts")
+          g = gp.read_text(encoding="utf-8")
+          g2, m = re.subn(r'applicationId\s*=\s*"com\.sillytavern\.viewer"',
+                          'applicationId = "com.sillytavern.viewer.own"', g, count=1)
+          assert m == 1, "applicationId not found"
+          gp.write_text(g2, encoding="utf-8")
+          print("branding applied: ink-blue icon + name 酒馆 + package com.sillytavern.viewer.own")
           PY
 
       - name: Set up JDK 17
@@ -170,8 +190,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v${{ steps.ver.outputs.version }}" \
+          VER="${{ steps.ver.outputs.version }}"
+          gh release delete "v$VER" --yes --cleanup-tag 2>/dev/null || true
+          sleep 2
+          gh release create "v$VER" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "v${{ steps.ver.outputs.version }}" \
-            --notes "从上游 tlknightl/jiuguan 同步构建：SillyTavern 官方图标，应用名「酒馆」，自有密钥签名。" \
-            "SillyTavernViewer-v${{ steps.ver.outputs.version }}.apk"
+            --title "v$VER" \
+            --notes "从上游 tlknightl/jiuguan 同步构建：墨蓝底 SillyTavern 图标，应用名「酒馆」，独立包名 com.sillytavern.viewer.own，自有密钥签名。" \
+            "SillyTavernViewer-v$VER.apk"
