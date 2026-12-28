@@ -2643,8 +2643,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     /**
      * 在页面加载完成后注入辅助脚本：
-     * 1. 监听带有 `download` 属性的 `<a>` 点击以及 JS 动态创建后直接调用 `a.click()` 的情况，记录真实文件名。
-     * 2. 对 `blob:` 链接同步在前端发起 `fetch(blobUrl)` 读取为 Base64 并回传原生保存，避免 `URL.revokeObjectURL` 抢先释放导致导出失败。
+     * 1. 在主窗口与同源 iframe 中拦截 `URL.createObjectURL` / `URL.revokeObjectURL`：
+     *    同步缓存 Blob 对象并延迟 15 秒释放 objectURL，彻底消除插件 `a.click(); URL.revokeObjectURL(url);`
+     *    引发的 `TypeError: Failed to fetch` 竞态失败。
+     * 2. 同时拦截 `<a download>` 的 `click()`、离线节点 `dispatchEvent(new MouseEvent('click'))`
+     *    以及页面点击捕获，优先用 `FileReader` 直接读取内存 Blob（无网络请求），必要时依次回退 `fetch` 与 `XHR`。
      */
     private fun injectDownloadHelperScript() {
         val js = """
@@ -2652,66 +2655,306 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 if (window.__stAndroidDownloadHooked) return;
                 window.__stAndroidDownloadHooked = true;
 
-                window.__stFetchBlobToAndroid = function(blobUrl, suggestedName, mimeType) {
-                    try {
-                        fetch(blobUrl)
-                            .then(function(res) { return res.blob(); })
-                            .then(function(blob) {
-                                var reader = new FileReader();
-                                reader.onloadend = function() {
-                                    var base64data = reader.result;
-                                    var finalMime = blob.type || mimeType || 'application/octet-stream';
-                                    if (window.STAndroidDownloader) {
-                                        window.STAndroidDownloader.saveBase64Data(base64data, suggestedName || '', finalMime);
-                                    }
-                                };
-                                reader.readAsDataURL(blob);
-                            })
-                            .catch(function(err) {
-                                if (window.STAndroidDownloader) {
-                                    window.STAndroidDownloader.onBlobError(String(err));
-                                }
-                            });
-                    } catch (err) {
-                        if (window.STAndroidDownloader) {
-                            window.STAndroidDownloader.onBlobError(String(err));
-                        }
-                    }
-                };
+                var MAX_CACHED_BLOBS = 48;
+                var REVOKE_DELAY_MS = 15000;
+                var DEDUP_WINDOW_MS = 1500;
+                var blobCache = new Map();
+                var pendingRevokes = new Map();
+                var recentDownloads = new Map();
+                var origRevokeMap = new WeakMap();
 
-                if (!window.__stAnchorClickHooked && window.HTMLAnchorElement) {
-                    window.__stAnchorClickHooked = true;
-                    var origAnchorClick = HTMLAnchorElement.prototype.click;
-                    HTMLAnchorElement.prototype.click = function() {
-                        var dlName = this.getAttribute ? this.getAttribute('download') : '';
-                        var href = this.href || '';
-                        if (dlName && window.STAndroidDownloader) {
-                            window.STAndroidDownloader.recordSuggestedFileName(dlName);
-                        }
-                        if (href.indexOf('blob:') === 0 && window.STAndroidDownloader) {
-                            window.__stFetchBlobToAndroid(href, dlName || '', '');
-                            return;
-                        }
-                        return origAnchorClick.apply(this, arguments);
-                    };
+                function getBridge(win) {
+                    return (win && win.STAndroidDownloader) || window.STAndroidDownloader || null;
                 }
 
-                document.addEventListener('click', function(e) {
-                    var el = e.target;
-                    while (el && el.tagName !== 'A') {
-                        el = el.parentElement;
+                function runRevokeNow(url, rec) {
+                    blobCache.delete(url);
+                    pendingRevokes.delete(url);
+                    if (rec && rec.timer) clearTimeout(rec.timer);
+                    try {
+                        if (rec && rec.revokeFn) rec.revokeFn(url);
+                    } catch (_) {}
+                }
+
+                function cacheBlob(url, obj) {
+                    if (!url || typeof url !== 'string' || url.indexOf('blob:') !== 0) return;
+                    if (!obj || typeof obj.slice !== 'function' || typeof obj.size !== 'number') return;
+                    if (blobCache.size >= MAX_CACHED_BLOBS) {
+                        var evicted = null;
+                        pendingRevokes.forEach(function(rec, k) {
+                            if (!evicted) evicted = { url: k, rec: rec };
+                        });
+                        if (evicted) {
+                            runRevokeNow(evicted.url, evicted.rec);
+                        } else {
+                            var oldestKey = blobCache.keys().next().value;
+                            if (oldestKey) blobCache.delete(oldestKey);
+                        }
                     }
-                    if (!el) return;
-                    var dlName = el.getAttribute('download');
-                    var href = el.href || '';
-                    if (dlName && window.STAndroidDownloader) {
-                        window.STAndroidDownloader.recordSuggestedFileName(dlName);
+                    blobCache.set(url, obj);
+                }
+
+                function scheduleRevoke(url, origRevoke, urlCtor) {
+                    if (!url || typeof url !== 'string' || url.indexOf('blob:') !== 0) {
+                        try { origRevoke.call(urlCtor, url); } catch (_) {}
+                        return;
                     }
-                    if (href.indexOf('blob:') === 0 && window.STAndroidDownloader) {
-                        e.preventDefault();
-                        window.__stFetchBlobToAndroid(href, dlName || '', '');
+                    if (!blobCache.has(url)) {
+                        try { origRevoke.call(urlCtor, url); } catch (_) {}
+                        return;
                     }
-                }, true);
+                    if (pendingRevokes.has(url)) return;
+                    var rec = {
+                        timer: 0,
+                        revokeFn: function(u) { origRevoke.call(urlCtor, u); }
+                    };
+                    rec.timer = setTimeout(function() {
+                        runRevokeNow(url, rec);
+                    }, REVOKE_DELAY_MS);
+                    pendingRevokes.set(url, rec);
+                }
+
+                function readBlobWithFileReader(blob, suggestedName, mimeType, bridge, onFail) {
+                    try {
+                        var reader = new FileReader();
+                        reader.onloadend = function() {
+                            if (reader.error) {
+                                if (onFail) onFail(reader.error);
+                                return;
+                            }
+                            var base64data = reader.result;
+                            var finalMime = (blob && blob.type) || mimeType || 'application/octet-stream';
+                            if (bridge && typeof base64data === 'string') {
+                                bridge.saveBase64Data(base64data, suggestedName || '', finalMime);
+                            } else if (onFail) {
+                                onFail(new Error('无法读取导出的 Blob 数据'));
+                            }
+                        };
+                        reader.onerror = function() {
+                            if (onFail) onFail(reader.error || new Error('FileReader 读取失败'));
+                        };
+                        reader.readAsDataURL(blob);
+                    } catch (err) {
+                        if (onFail) onFail(err);
+                    }
+                }
+
+                function xhrFetchBlob(url, onOk, onErr) {
+                    try {
+                        var xhr = new XMLHttpRequest();
+                        xhr.open('GET', url, true);
+                        xhr.responseType = 'blob';
+                        if (url.indexOf('blob:') !== 0) xhr.withCredentials = true;
+                        xhr.onload = function() {
+                            if ((xhr.status === 0 || (xhr.status >= 200 && xhr.status < 300)) && xhr.response) {
+                                onOk(xhr.response);
+                            } else {
+                                onErr(new Error('XHR status ' + xhr.status));
+                            }
+                        };
+                        xhr.onerror = function() { onErr(new Error('XHR failed')); };
+                        xhr.send();
+                    } catch (err) {
+                        onErr(err);
+                    }
+                }
+
+                window.__stBlobCache = blobCache;
+
+                window.__stFetchBlobToAndroid = function(blobUrl, suggestedName, mimeType, sourceWin) {
+                    var bridge = getBridge(sourceWin);
+                    if (!blobUrl || !bridge) return;
+                    var now = Date.now();
+                    recentDownloads.forEach(function(ts, k) {
+                        if (now - ts > DEDUP_WINDOW_MS) recentDownloads.delete(k);
+                    });
+                    if (blobUrl.indexOf('blob:') === 0 && recentDownloads.has(blobUrl)) return;
+                    if (blobUrl.indexOf('blob:') === 0) recentDownloads.set(blobUrl, now);
+
+                    function reportError(err) {
+                        recentDownloads.delete(blobUrl);
+                        try {
+                            bridge.onBlobError(String(err || '未知错误'));
+                        } catch (_) {}
+                    }
+
+                    var cached = blobCache.get(blobUrl);
+                    if (cached) {
+                        readBlobWithFileReader(cached, suggestedName, mimeType, bridge, reportError);
+                        return;
+                    }
+
+                    var isBlob = blobUrl.indexOf('blob:') === 0;
+                    var fetchPromise;
+                    try {
+                        fetchPromise = isBlob ? fetch(blobUrl) : fetch(blobUrl, { credentials: 'include' });
+                    } catch (err) {
+                        xhrFetchBlob(blobUrl, function(b) {
+                            readBlobWithFileReader(b, suggestedName, mimeType, bridge, reportError);
+                        }, function() {
+                            reportError(err);
+                        });
+                        return;
+                    }
+
+                    fetchPromise
+                        .then(function(res) {
+                            if (!res.ok && !isBlob) throw new Error('HTTP ' + res.status);
+                            return res.blob();
+                        })
+                        .then(function(blob) {
+                            readBlobWithFileReader(blob, suggestedName, mimeType, bridge, reportError);
+                        })
+                        .catch(function(err) {
+                            xhrFetchBlob(blobUrl, function(b) {
+                                readBlobWithFileReader(b, suggestedName, mimeType, bridge, reportError);
+                            }, function() {
+                                reportError(err);
+                            });
+                        });
+                };
+
+                function hookAnchorProto(win) {
+                    var bridgeFn = function() { return getBridge(win); };
+                    if (win.HTMLAnchorElement && !win.__stAnchorClickHooked) {
+                        win.__stAnchorClickHooked = true;
+                        var proto = win.HTMLAnchorElement.prototype;
+                        var origAnchorClick = proto.click;
+                        proto.click = function() {
+                            var dlName = this.getAttribute ? (this.getAttribute('download') || '') : '';
+                            var rawHref = this.getAttribute ? (this.getAttribute('href') || '') : '';
+                            var href = this.href || rawHref || '';
+                            var br = bridgeFn();
+                            if (dlName && br) br.recordSuggestedFileName(dlName);
+                            if (href.indexOf('blob:') === 0 && br) {
+                                window.__stFetchBlobToAndroid(href, dlName, '', win);
+                                return;
+                            }
+                            return origAnchorClick.apply(this, arguments);
+                        };
+                        var origDispatch = proto.dispatchEvent;
+                        if (typeof origDispatch === 'function') {
+                            proto.dispatchEvent = function(evt) {
+                                if (evt && evt.type === 'click') {
+                                    var dlName = this.getAttribute ? (this.getAttribute('download') || '') : '';
+                                    var rawHref = this.getAttribute ? (this.getAttribute('href') || '') : '';
+                                    var href = this.href || rawHref || '';
+                                    var br = bridgeFn();
+                                    if (dlName && br) br.recordSuggestedFileName(dlName);
+                                    if (href.indexOf('blob:') === 0 && br) {
+                                        window.__stFetchBlobToAndroid(href, dlName, '', win);
+                                        return true;
+                                    }
+                                }
+                                return origDispatch.apply(this, arguments);
+                            };
+                        }
+                    }
+                }
+
+                function hookWindow(win) {
+                    if (!win || win.__stDlRealmHooked) return;
+                    try {
+                        void win.document;
+                    } catch (_) {
+                        return;
+                    }
+                    win.__stDlRealmHooked = true;
+
+                    try {
+                        var urlCtor = win.URL;
+                        if (urlCtor && typeof urlCtor.createObjectURL === 'function' && !origRevokeMap.has(urlCtor)) {
+                            var origCreate = urlCtor.createObjectURL;
+                            var origRevoke = urlCtor.revokeObjectURL;
+                            origRevokeMap.set(urlCtor, origRevoke);
+                            urlCtor.createObjectURL = function(obj) {
+                                var created = origCreate.apply(this, arguments);
+                                cacheBlob(created, obj);
+                                return created;
+                            };
+                            if (typeof origRevoke === 'function') {
+                                urlCtor.revokeObjectURL = function(u) {
+                                    scheduleRevoke(u, origRevoke, urlCtor);
+                                };
+                            }
+                        }
+                    } catch (_) {}
+
+                    try { hookAnchorProto(win); } catch (_) {}
+
+                    try {
+                        win.document.addEventListener('click', function(e) {
+                            var el = null;
+                            if (e.composedPath) {
+                                var path = e.composedPath();
+                                for (var pi = 0; pi < path.length; pi++) {
+                                    if (path[pi] && path[pi].tagName === 'A') { el = path[pi]; break; }
+                                }
+                            }
+                            if (!el) {
+                                el = e.target;
+                                while (el && el.tagName !== 'A') {
+                                    el = el.parentElement;
+                                }
+                            }
+                            if (!el) return;
+                            var dlName = el.getAttribute ? (el.getAttribute('download') || '') : '';
+                            var rawHref = el.getAttribute ? (el.getAttribute('href') || '') : '';
+                            var href = el.href || rawHref || '';
+                            var br = getBridge(win);
+                            if (dlName && br) br.recordSuggestedFileName(dlName);
+                            if (href.indexOf('blob:') === 0 && br) {
+                                e.preventDefault();
+                                window.__stFetchBlobToAndroid(href, dlName, '', win);
+                            }
+                        }, true);
+                    } catch (_) {}
+
+                    try { observeIframesInDoc(win.document); } catch (_) {}
+                }
+
+                function tryHookIframe(frame) {
+                    if (!frame) return;
+                    if (!frame.__stDlLoadHooked) {
+                        frame.__stDlLoadHooked = true;
+                        frame.addEventListener('load', function() {
+                            try { hookWindow(frame.contentWindow); } catch (_) {}
+                        });
+                    }
+                    try { hookWindow(frame.contentWindow); } catch (_) {}
+                }
+
+                function observeIframesInDoc(doc) {
+                    if (!doc || doc.__stDlIframeObserved) return;
+                    doc.__stDlIframeObserved = true;
+                    try {
+                        var existing = doc.querySelectorAll('iframe');
+                        for (var i = 0; i < existing.length; i++) tryHookIframe(existing[i]);
+                    } catch (_) {}
+                    try {
+                        if (window.MutationObserver && doc.documentElement) {
+                            var mo = new MutationObserver(function(muts) {
+                                for (var m = 0; m < muts.length; m++) {
+                                    var added = muts[m].addedNodes;
+                                    if (!added) continue;
+                                    for (var j = 0; j < added.length; j++) {
+                                        var node = added[j];
+                                        if (!node || node.nodeType !== 1) continue;
+                                        if (node.tagName === 'IFRAME') {
+                                            tryHookIframe(node);
+                                        } else if (node.querySelectorAll) {
+                                            var sub = node.querySelectorAll('iframe');
+                                            for (var k = 0; k < sub.length; k++) tryHookIframe(sub[k]);
+                                        }
+                                    }
+                                }
+                            });
+                            mo.observe(doc.documentElement, { childList: true, subtree: true });
+                        }
+                    } catch (_) {}
+                }
+
+                hookWindow(window);
             })();
         """.trimIndent()
         webView.evaluateJavascript(js, null)
@@ -6982,9 +7225,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 @Suppress("DEPRECATION")
                 packageManager.getPackageInfo(packageName, 0)
             }
-            info.versionName?.trim()?.ifEmpty { "1.6.0" } ?: "1.6.0"
+            info.versionName?.trim()?.ifEmpty { "1.6.1" } ?: "1.6.1"
         } catch (_: Exception) {
-            "1.6.0"
+            "1.6.1"
         }
     }
 
