@@ -244,12 +244,12 @@ data class ConsoleEasterConfig(
     val rotateIntervalSec: Int = 0, // 0 = 关闭定时轮换，3..60 秒
     val position: String = "bottom", // "top" | "above_rows" | "bottom"
     val align: String = "center", // "left" | "center" | "right"
-    val fontSizeSp: Float = 9.5f,
+    val fontSizeSp: Float = 10f,
     val lineSpacing: Float = 0.96f,
     val letterSpacing: Float = 0f,
     val opacity: Float = 0.82f,
     val color: Int? = null,
-    val fontFamily: String = "mono", // "mono" | "sans" | "serif"
+    val fontFamily: String = "cursive", // 默认手写花体，支持 follow/mono/sans/serif/cursive 等
     val paddingTopDp: Int = 10,
     val paddingBottomDp: Int = 4,
     val showDivider: Boolean = true,
@@ -1321,11 +1321,11 @@ data class ConsoleThemePalette(
                     return if (eo.has(k) && !eo.isNull(k)) eo.optBoolean(k, fb) else fb
                 }
                 val rawBurst = eo.optString("burstStyle", fallback.burstStyle).trim().lowercase()
-                val validBurst = if (rawBurst in setOf("mech", "ripple", "slash", "aurora", "pixel", "ink", "minimal", "none")) {
+                val validBurst = if (rawBurst in setOf("mech", "ripple", "slash", "aurora", "pixel", "ink", "minimal", "astrolabe", "lightning", "prism", "meteor", "lotus", "cybergrid", "none")) {
                     rawBurst
                 } else fallback.burstStyle
                 val rawAmbient = eo.optString("ambientStyle", fallback.ambientStyle).trim().lowercase()
-                val validAmbient = if (rawAmbient in setOf("scan", "mist", "snow", "rain", "petals", "pulse_border", "none")) {
+                val validAmbient = if (rawAmbient in setOf("scan", "mist", "snow", "rain", "petals", "pulse_border", "starfield", "embers", "bokeh", "circuit", "aurora_edge", "none")) {
                     rawAmbient
                 } else fallback.ambientStyle
                 val rawExit = eo.optString("exitStyle", fallback.exitStyle).trim().lowercase()

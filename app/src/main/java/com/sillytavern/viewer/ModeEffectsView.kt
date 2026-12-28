@@ -136,7 +136,7 @@ class ConsoleGaugeView @JvmOverloads constructor(
     private val barPath = Path()
 
     private fun isBarGauge(spec: ModeEffectSpec): Boolean =
-        spec.burstStyle == "pixel" || spec.ambientStyle == "scan" || spec.ambientStyle == "rain"
+        spec.burstStyle == "pixel" || spec.burstStyle == "cybergrid" || spec.ambientStyle == "scan" || spec.ambientStyle == "rain" || spec.ambientStyle == "circuit"
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -293,6 +293,7 @@ class ConsoleAmbientFxView @JvmOverloads constructor(
     private val density = resources.displayMetrics.density
 
     private val clipPath = Path()
+    private val starPath = Path()
     private val clipRect = RectF()
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -714,6 +715,143 @@ class ConsoleAmbientFxView @JvmOverloads constructor(
                 strokePaint.strokeWidth = 6f * density
                 canvas.drawPath(clipPath, strokePaint)
             }
+
+            "starfield" -> {
+                if (mistShader != null) {
+                    val mistH = (h * 0.30f).coerceAtLeast(80f * density)
+                    fillPaint.shader = mistShader
+                    fillPaint.alpha = (115 * op).toInt().coerceIn(0, 255)
+                    canvas.drawRect(0f, 0f, w, mistH, fillPaint)
+                    fillPaint.shader = null
+                    fillPaint.alpha = 255
+                }
+                strokePaint.color = ModeFxConstants.withAlphaInt(sColor, ((if (isDark) 108 else 82) * op * glow).toInt())
+                strokePaint.strokeWidth = 1.3f * density
+                canvas.drawPath(clipPath, strokePaint)
+                if (spec.showParticles) {
+                    val cnt = min(20, spec.particleCount.coerceAtLeast(8))
+                    for (i in 0 until cnt) {
+                        val sd = seeds[i % seeds.size]
+                        val tw = (sin((now / (1500.0 + (i % 5) * 340.0)) * 2.0 * PI + i * 1.9) * 0.5 + 0.5).toFloat()
+                        val sx = w * sd.xRatio
+                        val sy = h * (((i * 53 + 17) % 90 + 4) / 100f)
+                        val r = (1.6f + (i % 3) * 1.1f) * density * pSz * (0.65f + 0.55f * tw)
+                        val starCol = if (i % 3 == 0) cColor else if (i % 3 == 1) pColor else sColor
+                        fillPaint.color = ModeFxConstants.withAlpha(starCol, (0.18f + 0.72f * tw) * op)
+                        drawAmbientStar(canvas, sx, sy, r)
+                    }
+                }
+            }
+
+            "embers" -> {
+                val breath = (sin((now / 2600.0) * 2.0 * PI) * 0.5 + 0.5).toFloat()
+                strokePaint.color = ModeFxConstants.withAlpha(pColor, (0.28f + 0.42f * breath) * op * glow)
+                strokePaint.strokeWidth = 1.6f * density
+                canvas.drawPath(clipPath, strokePaint)
+                if (spec.showParticles) {
+                    val cnt = min(20, spec.particleCount.coerceAtLeast(6))
+                    for (i in 0 until cnt) {
+                        val sd = seeds[i % seeds.size]
+                        val dur = (3200L + (i * 419L) % 2600L)
+                        val t = ((now + sd.delayMs) % dur).toFloat() / dur.toFloat()
+                        val flick = (0.65f + 0.35f * sin(now / 190.0 + i * 2.3).toFloat())
+                        val a = sin(t * PI).toFloat().coerceIn(0f, 1f) * op * flick
+                        val drift = sin(t * 2.8 * PI + i).toFloat() * sd.swayDp * 1.4f * density
+                        val px = w * sd.xRatio + drift
+                        val py = h * (0.98f - 0.94f * t)
+                        val r = (1.3f + (i % 3) * 0.65f) * density * pSz
+                        strokePaint.strokeWidth = r * 0.9f
+                        strokePaint.color = ModeFxConstants.withAlpha(sColor, a * 0.52f)
+                        canvas.drawLine(px, py, px - drift * 0.14f, py + r * 5.5f, strokePaint)
+                        fillPaint.color = ModeFxConstants.withAlpha(pColor, a * 0.72f)
+                        canvas.drawCircle(px, py, r * 1.6f, fillPaint)
+                        fillPaint.color = ModeFxConstants.withAlpha(cColor, a * 0.95f)
+                        canvas.drawCircle(px, py, r * 0.65f, fillPaint)
+                    }
+                }
+            }
+
+            "bokeh" -> {
+                strokePaint.color = ModeFxConstants.withAlphaInt(pColor, ((if (isDark) 86 else 72) * op * glow).toInt())
+                strokePaint.strokeWidth = 1.2f * density
+                canvas.drawPath(clipPath, strokePaint)
+                if (spec.showParticles) {
+                    val cnt = min(11, (spec.particleCount * 0.65f).toInt().coerceAtLeast(5))
+                    for (i in 0 until cnt) {
+                        val sd = seeds[i % seeds.size]
+                        val dur = sd.durMs + 4200L
+                        val t = ((now + sd.delayMs) % dur).toFloat() / dur.toFloat()
+                        val a = sin(t * PI).toFloat().coerceIn(0f, 1f) * op * (if (isDark) 0.22f else 0.16f)
+                        val bx = w * sd.xRatio + sin(t * 2.0 * PI + i).toFloat() * 18f * density
+                        val by = h * (0.88f - 0.76f * t)
+                        val br = (14f + (i % 4) * 10f) * density * pSz
+                        val bc = when (i % 3) { 0 -> pColor; 1 -> sColor; else -> cColor }
+                        fillPaint.color = ModeFxConstants.withAlpha(bc, a)
+                        canvas.drawCircle(bx, by, br, fillPaint)
+                        strokePaint.strokeWidth = 1f * density
+                        strokePaint.color = ModeFxConstants.withAlpha(cColor, a * 0.85f)
+                        canvas.drawCircle(bx, by, br, strokePaint)
+                    }
+                }
+            }
+
+            "circuit" -> {
+                val rail = 8f * density
+                strokePaint.strokeWidth = 1.2f * density
+                strokePaint.color = ModeFxConstants.withAlpha(sColor, (if (isDark) 0.30f else 0.24f) * op)
+                val segH = (h * 0.22f).coerceAtLeast(60f * density)
+                val pulseP = (now % 4600L) / 4600f
+                for (side in 0..1) {
+                    val sign = if (side == 0) 1f else -1f
+                    val baseX = if (side == 0) rail else w - rail
+                    for (k in 0..2) {
+                        val y0 = h * (0.14f + k * 0.28f)
+                        val bendX = baseX + sign * 10f * density
+                        val y1 = y0 + segH * 0.35f
+                        val y2 = y0 + segH * 0.75f
+                        ovalRect.set(0f, 0f, 0f, 0f)
+                        canvas.drawLine(baseX, y0, baseX, y1, strokePaint)
+                        canvas.drawLine(baseX, y1, bendX, y1 + 8f * density, strokePaint)
+                        canvas.drawLine(bendX, y1 + 8f * density, bendX, y2, strokePaint)
+                        fillPaint.color = ModeFxConstants.withAlpha(pColor, (0.35f + 0.45f * sin(pulseP * 2.0 * PI + k).toFloat().coerceAtLeast(0f)) * op)
+                        canvas.drawCircle(baseX, y0, 2.2f * density, fillPaint)
+                        canvas.drawCircle(bendX, y2, 2.2f * density, fillPaint)
+                        val pt = (pulseP + k * 0.28f + side * 0.14f) % 1f
+                        val py = y0 + (y2 - y0) * pt
+                        val px = if (py < y1) baseX else if (py < y1 + 8f * density) baseX + sign * 10f * density * ((py - y1) / (8f * density)) else bendX
+                        fillPaint.color = ModeFxConstants.withAlpha(cColor, sin(pt * PI).toFloat() * 0.95f * op * glow)
+                        canvas.drawCircle(px, py, 2.8f * density, fillPaint)
+                    }
+                }
+                strokePaint.color = ModeFxConstants.withAlphaInt(pColor, ((if (isDark) 100 else 76) * op).toInt())
+                strokePaint.strokeWidth = 1.4f * density
+                canvas.drawPath(clipPath, strokePaint)
+            }
+
+            "aurora_edge" -> {
+                val ph = (now % 5200L) / 5200f
+                val shift = w * 1.4f * (sin(ph * 2.0 * PI).toFloat() * 0.5f + 0.5f) - w * 0.2f
+                val edgeGrad = LinearGradient(
+                    shift - w * 0.65f, 0f, shift + w * 0.65f, h * 0.35f,
+                    intArrayOf(
+                        ModeFxConstants.withAlphaInt(pColor, ((if (isDark) 235 else 190) * op).toInt()),
+                        ModeFxConstants.withAlphaInt(sColor, ((if (isDark) 245 else 200) * op).toInt()),
+                        ModeFxConstants.withAlphaInt(cColor, ((if (isDark) 250 else 210) * op).toInt()),
+                        ModeFxConstants.withAlphaInt(pColor, ((if (isDark) 210 else 165) * op).toInt())
+                    ),
+                    floatArrayOf(0f, 0.35f, 0.68f, 1f),
+                    Shader.TileMode.MIRROR
+                )
+                strokePaint.shader = edgeGrad
+                strokePaint.strokeWidth = 6.5f * density
+                strokePaint.alpha = (92 * op * glow).toInt().coerceIn(0, 255)
+                canvas.drawPath(clipPath, strokePaint)
+                strokePaint.strokeWidth = 2.4f * density
+                strokePaint.alpha = (235 * op * glow).toInt().coerceIn(0, 255)
+                canvas.drawPath(clipPath, strokePaint)
+                strokePaint.shader = null
+                strokePaint.alpha = 255
+            }
         }
 
         if (spec.showCornerHud) {
@@ -725,6 +863,21 @@ class ConsoleAmbientFxView @JvmOverloads constructor(
         }
 
         canvas.restoreToCount(save)
+    }
+
+    private fun drawAmbientStar(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+        val k = r * 0.28f
+        starPath.reset()
+        starPath.moveTo(cx, cy - r)
+        starPath.lineTo(cx + k, cy - k)
+        starPath.lineTo(cx + r, cy)
+        starPath.lineTo(cx + k, cy + k)
+        starPath.lineTo(cx, cy + r)
+        starPath.lineTo(cx - k, cy + k)
+        starPath.lineTo(cx - r, cy)
+        starPath.lineTo(cx - k, cy - k)
+        starPath.close()
+        canvas.drawPath(starPath, fillPaint)
     }
 
     private fun drawCornerBrackets(canvas: Canvas, w: Float, h: Float, pad: Float, len: Float, paint: Paint) {
@@ -876,7 +1029,7 @@ class ModeBurstOverlayView(
         val cx = w * 0.5f
         val cy = h * 0.5f
         val rad = maxOf(w, h) * 0.68f
-        val isGentle = spec.burstStyle == "ripple" || spec.burstStyle == "aurora" || spec.burstStyle == "ink" || spec.burstStyle == "minimal"
+        val isGentle = spec.burstStyle == "ripple" || spec.burstStyle == "aurora" || spec.burstStyle == "ink" || spec.burstStyle == "minimal" || spec.burstStyle == "lotus" || spec.burstStyle == "meteor"
         if (isGentle && isLightMode) {
             scrimShader = RadialGradient(
                 cx, cy, rad,
@@ -933,6 +1086,12 @@ class ModeBurstOverlayView(
             "pixel" -> drawPixelBurst(canvas, w, h, progress)
             "ink" -> drawInkBurst(canvas, w, h, progress)
             "minimal" -> drawMinimalBurst(canvas, w, h, progress)
+            "astrolabe" -> drawAstrolabeBurst(canvas, w, h, progress)
+            "lightning" -> drawLightningBurst(canvas, w, h, progress)
+            "prism" -> drawPrismBurst(canvas, w, h, progress)
+            "meteor" -> drawMeteorBurst(canvas, w, h, progress)
+            "lotus" -> drawLotusBurst(canvas, w, h, progress)
+            "cybergrid" -> drawCybergridBurst(canvas, w, h, progress)
             else -> drawMechBurst(canvas, w, h, progress)
         }
     }
@@ -1568,5 +1727,521 @@ class ModeBurstOverlayView(
             fillPaint.color = ModeFxConstants.withAlpha(spec.coreColor, da * 0.84f)
             canvas.drawCircle(dx, dy, rr * 0.72f, fillPaint)
         }
+    }
+
+    private fun fxHash(n: Int): Float {
+        val x = sin(n * 127.1 + 311.7) * 43758.5453123
+        return (x - kotlin.math.floor(x)).toFloat()
+    }
+
+    private fun drawFourPointStar(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int, alpha: Float) {
+        if (alpha <= 0.01f || r <= 0.4f) return
+        val k = r * 0.24f
+        barPath.reset()
+        barPath.moveTo(cx, cy - r)
+        barPath.lineTo(cx + k, cy - k)
+        barPath.lineTo(cx + r, cy)
+        barPath.lineTo(cx + k, cy + k)
+        barPath.lineTo(cx, cy + r)
+        barPath.lineTo(cx - k, cy + k)
+        barPath.lineTo(cx - r, cy)
+        barPath.lineTo(cx - k, cy - k)
+        barPath.close()
+        fillPaint.color = ModeFxConstants.withAlpha(color, alpha)
+        canvas.drawPath(barPath, fillPaint)
+    }
+
+    private fun drawPolygonPath(cx: Float, cy: Float, r: Float, sides: Int, rotRad: Double) {
+        barPath.reset()
+        for (i in 0 until sides) {
+            val a = rotRad + (2.0 * PI * i) / sides
+            val px = cx + (cos(a) * r).toFloat()
+            val py = cy + (sin(a) * r).toFloat()
+            if (i == 0) barPath.moveTo(px, py) else barPath.lineTo(px, py)
+        }
+        barPath.close()
+    }
+
+    // 1. 星盘星轨（旋转刻度盘 + 六芒几何 + 环绕星点 + 闪烁十字星）
+    private fun drawAstrolabeBurst(canvas: Canvas, w: Float, h: Float, p: Float) {
+        val cx = w * 0.5f
+        val cy = h * 0.48f
+        val minS = min(w, h)
+        val env = computeScrimAlpha(p)
+        val glow = spec.glowStrength.coerceIn(0f, 2f)
+        val spd = spec.speedScale.coerceIn(0.3f, 3f)
+        val ease = DecelerateInterpolator(2.0f).getInterpolation(min(1f, p / 0.36f))
+        val fade = if (p < 0.78f) min(1f, p / 0.14f) else ((1f - p) / 0.22f).coerceIn(0f, 1f)
+        drawScrim(canvas, w, h, env)
+        if (flashShader != null && fade > 0.01f) {
+            fillPaint.shader = flashShader
+            fillPaint.alpha = (fade * 145f * glow).toInt().coerceIn(0, 255)
+            canvas.drawRect(0f, 0f, w, h, fillPaint)
+            fillPaint.shader = null
+            fillPaint.alpha = 255
+        }
+        if (fade > 0.01f) {
+            val rOuter = minS * (0.30f + 0.12f * ease)
+            val rotA = (p * 32.0 * spd) * PI / 180.0
+            strokePaint.strokeWidth = 1.6f * density
+            strokePaint.color = ModeFxConstants.withAlpha(spec.primaryColor, fade * 0.78f * glow)
+            canvas.drawCircle(cx, cy, rOuter, strokePaint)
+            strokePaint.strokeWidth = 1f * density
+            strokePaint.color = ModeFxConstants.withAlpha(spec.secondaryColor, fade * 0.42f * glow)
+            canvas.drawCircle(cx, cy, rOuter * 0.90f, strokePaint)
+            for (t in 0 until 36) {
+                val ang = rotA + (t * 10.0) * PI / 180.0
+                val major = (t % 3 == 0)
+                val rIn = rOuter * (if (major) 0.87f else 0.93f)
+                strokePaint.strokeWidth = (if (major) 1.8f else 0.9f) * density
+                strokePaint.color = ModeFxConstants.withAlpha(if (major) spec.coreColor else spec.secondaryColor, fade * (if (major) 0.85f else 0.42f))
+                canvas.drawLine(
+                    cx + (cos(ang) * rIn).toFloat(), cy + (sin(ang) * rIn).toFloat(),
+                    cx + (cos(ang) * rOuter).toFloat(), cy + (sin(ang) * rOuter).toFloat(),
+                    strokePaint
+                )
+            }
+            val rMid = rOuter * 0.74f
+            val rotB = (-p * 48.0 * spd) * PI / 180.0
+            strokePaint.strokeWidth = 1.3f * density
+            strokePaint.color = ModeFxConstants.withAlpha(spec.secondaryColor, fade * 0.65f * glow)
+            canvas.drawCircle(cx, cy, rMid, strokePaint)
+            for (i in 0 until 3) {
+                val ang = rotB + (i * 120.0) * PI / 180.0
+                val ox = cx + (cos(ang) * rMid).toFloat()
+                val oy = cy + (sin(ang) * rMid).toFloat()
+                fillPaint.color = ModeFxConstants.withAlpha(spec.primaryColor, fade * 0.42f * glow)
+                canvas.drawCircle(ox, oy, 7.5f * density, fillPaint)
+                drawFourPointStar(canvas, ox, oy, 6f * density, spec.coreColor, fade * 0.95f)
+            }
+            // 双叠正三角六芒星盘
+            val rHex = rOuter * 0.64f
+            strokePaint.strokeWidth = 1.3f * density
+            strokePaint.color = ModeFxConstants.withAlpha(spec.coreColor, fade * 0.56f * glow)
+            drawPolygonPath(cx, cy, rHex, 3, rotA * 0.8)
+            canvas.drawPath(barPath, strokePaint)
+            drawPolygonPath(cx, cy, rHex, 3, rotA * 0.8 + PI)
+            canvas.drawPath(barPath, strokePaint)
+            strokePaint.color = ModeFxConstants.withAlpha(spec.primaryColor, fade * 0.48f * glow)
+            canvas.drawCircle(cx, cy, rHex * 0.5f, strokePaint)
+            if (spec.showParticles) {
+                val cnt = min(14, spec.particleCount.coerceAtLeast(6))
+                for (i in 0 until cnt) {
+                    val sx = w * (0.08f + 0.84f * fxHash(i * 11 + 3))
+                    val sy = h * (0.10f + 0.80f * fxHash(i * 19 + 7))
+                    val tw = (sin(p * PI * 3.5 + i * 1.4) * 0.5 + 0.5).toFloat()
+                    val sr = (3.5f + fxHash(i * 7) * 5f) * density * spec.particleSize.coerceIn(0.5f, 2f) * (0.6f + 0.55f * tw)
+                    drawFourPointStar(canvas, sx, sy, sr, if (i % 2 == 0) spec.coreColor else spec.secondaryColor, fade * (0.35f + 0.6f * tw))
+                }
+            }
+        }
+        drawSysReadout(canvas, h, cx, cy, p)
+        drawTitleWithExit(canvas, w, h, cx, cy, p, 0.14f, 0.30f, spec.bannerEnabled, serifTf, false)
+        if (spec.showCornerHud) drawCornerHudLock(canvas, w, h, cx, cy, p, false)
+    }
+
+    // 2. 雷霆电弧（闪爆 + 6道多段分叉闪电 + 等离子电晕）
+    private fun drawLightningBurst(canvas: Canvas, w: Float, h: Float, p: Float) {
+        val cx = w * 0.5f
+        val cy = h * 0.48f
+        val minS = min(w, h)
+        val env = computeScrimAlpha(p)
+        val glow = spec.glowStrength.coerceIn(0f, 2f)
+        drawScrim(canvas, w, h, env)
+        val flashPeak = (when {
+            p in 0.04f..0.14f -> sin(((p - 0.04f) / 0.10f) * PI).toFloat() * 0.52f
+            p in 0.20f..0.30f -> sin(((p - 0.20f) / 0.10f) * PI).toFloat() * 0.34f
+            else -> 0f
+        } * glow).coerceIn(0f, 0.72f)
+        if (flashPeak > 0.01f) {
+            fillPaint.color = ModeFxConstants.withAlpha(spec.coreColor, flashPeak * 0.42f)
+            canvas.drawRect(0f, 0f, w, h, fillPaint)
+        }
+        val activeA = if (p < 0.10f) p / 0.10f else if (p < 0.76f) 1f else ((1f - p) / 0.24f).coerceIn(0f, 1f)
+        val stepSeed = (p * 14f).toInt()
+        if (activeA > 0.02f) {
+            val bolts = min(8, (spec.ringCount * 2 + 2).coerceAtLeast(4))
+            val maxR = maxOf(w, h) * 0.62f
+            val innerR = minS * 0.14f
+            strokePaint.strokeCap = Paint.Cap.ROUND
+            strokePaint.strokeJoin = Paint.Join.ROUND
+            for (b in 0 until bolts) {
+                val baseAng = (b * (2.0 * PI / bolts)) + 0.35 + (fxHash(b * 3 + stepSeed) - 0.5) * 0.22
+                val nx = (-sin(baseAng)).toFloat()
+                val ny = cos(baseAng).toFloat()
+                barPath.reset()
+                val segs = 7
+                var prevX = 0f
+                var prevY = 0f
+                var forkX = 0f
+                var forkY = 0f
+                for (s in 0..segs) {
+                    val f = s.toFloat() / segs.toFloat()
+                    val r = maxR - (maxR - innerR) * f
+                    val jAmp = if (s == 0 || s == segs) 0f else (1f - kotlin.math.abs(f - 0.5f) * 1.4f) * 26f * density
+                    val j = (fxHash(b * 31 + s * 17 + stepSeed * 13) - 0.5f) * 2f * jAmp
+                    val px = cx + (cos(baseAng) * r).toFloat() + nx * j
+                    val py = cy + (sin(baseAng) * r).toFloat() + ny * j
+                    if (s == 0) barPath.moveTo(px, py) else barPath.lineTo(px, py)
+                    if (s == 3) { prevX = px; prevY = py }
+                    if (s == 4) { forkX = px; forkY = py }
+                }
+                val flick = (0.55f + 0.45f * fxHash(b * 9 + stepSeed * 7)) * activeA * glow
+                strokePaint.strokeWidth = 7.5f * density
+                strokePaint.color = ModeFxConstants.withAlpha(spec.primaryColor, flick * 0.26f)
+                canvas.drawPath(barPath, strokePaint)
+                strokePaint.strokeWidth = 2.8f * density
+                strokePaint.color = ModeFxConstants.withAlpha(spec.secondaryColor, flick * 0.78f)
+                canvas.drawPath(barPath, strokePaint)
+                strokePaint.strokeWidth = 1.2f * density
+                strokePaint.color = ModeFxConstants.withAlpha(spec.coreColor, flick * 0.96f)
+                canvas.drawPath(barPath, strokePaint)
+                // 闪电侧枝
+                val fx1 = prevX + (nx * 24f + cos(baseAng).toFloat() * 14f) * density * (if (b % 2 == 0) 1f else -1f)
+                val fy1 = prevY + (ny * 24f + sin(baseAng).toFloat() * 14f) * density * (if (b % 2 == 0) 1f else -1f)
+                strokePaint.strokeWidth = 1.5f * density
+                strokePaint.color = ModeFxConstants.withAlpha(spec.coreColor, flick * 0.65f)
+                canvas.drawLine(prevX, prevY, (prevX + fx1) * 0.5f + 6f * density, (prevY + fy1) * 0.5f - 5f * density, strokePaint)
+                canvas.drawLine((prevX + fx1) * 0.5f + 6f * density, (prevY + fy1) * 0.5f - 5f * density, fx1, fy1, strokePaint)
+                canvas.drawLine(forkX, forkY, forkX - nx * 18f * density, forkY - ny * 18f * density, strokePaint)
+            }
+            strokePaint.strokeCap = Paint.Cap.BUTT
+            // 电晕双环
+            val cr = minS * (0.20f + 0.04f * sin(p * PI * 6.0).toFloat())
+            strokePaint.strokeWidth = 2.2f * density
+            strokePaint.color = ModeFxConstants.withAlpha(spec.primaryColor, activeA * 0.55f * glow)
+            canvas.drawCircle(cx, cy, cr, strokePaint)
+        }
+        drawSysReadout(canvas, h, cx, cy, p)
+        drawTitleWithExit(canvas, w, h, cx, cy, p, 0.12f, 0.24f, spec.bannerEnabled, boldItalicTf, false)
+        if (spec.showCornerHud) drawCornerHudLock(canvas, w, h, cx, cy, p, false)
+    }
+
+    // 3. 棱镜碎芒（旋转立体菱晶 + 彩虹光谱射线 + 翻转玻璃碎片）
+    private fun drawPrismBurst(canvas: Canvas, w: Float, h: Float, p: Float) {
+        val cx = w * 0.5f
+        val cy = h * 0.48f
+        val minS = min(w, h)
+        val env = computeScrimAlpha(p)
+        val glow = spec.glowStrength.coerceIn(0f, 2f)
+        val spd = spec.speedScale.coerceIn(0.3f, 3f)
+        val fade = if (p < 0.78f) min(1f, p / 0.14f) else ((1f - p) / 0.22f).coerceIn(0f, 1f)
+        drawScrim(canvas, w, h, env)
+        if (fade > 0.01f) {
+            val rayColors = intArrayOf(spec.primaryColor, spec.secondaryColor, spec.coreColor, Color.rgb(125, 211, 252), Color.rgb(249, 168, 212), Color.rgb(253, 224, 71))
+            val rayLen = maxOf(w, h) * 0.75f
+            for (i in 0 until 8) {
+                val baseAng = i * (PI / 4.0) + p * 0.55 * spd
+                val spread = 0.09 + (i % 2) * 0.04
+                barPath.reset()
+                barPath.moveTo(cx, cy)
+                barPath.lineTo(cx + (cos(baseAng - spread) * rayLen).toFloat(), cy + (sin(baseAng - spread) * rayLen).toFloat())
+                barPath.lineTo(cx + (cos(baseAng + spread) * rayLen).toFloat(), cy + (sin(baseAng + spread) * rayLen).toFloat())
+                barPath.close()
+                fillPaint.color = ModeFxConstants.withAlpha(rayColors[i % rayColors.size], fade * 0.14f * glow)
+                canvas.drawPath(barPath, fillPaint)
+            }
+            // 旋转八面棱晶
+            val ease = DecelerateInterpolator(2.0f).getInterpolation(min(1f, p / 0.40f))
+            val cr = minS * (0.20f + 0.08f * ease)
+            val rot = p * 42.0 * spd * PI / 180.0
+            val pTopX = cx + (cos(rot - PI / 2) * cr * 1.15f).toFloat()
+            val pTopY = cy + (sin(rot - PI / 2) * cr * 1.15f).toFloat()
+            val pBotX = cx + (cos(rot + PI / 2) * cr * 1.15f).toFloat()
+            val pBotY = cy + (sin(rot + PI / 2) * cr * 1.15f).toFloat()
+            val pLeftX = cx + (cos(rot + PI) * cr * 0.82f).toFloat()
+            val pLeftY = cy + (sin(rot + PI) * cr * 0.82f).toFloat()
+            val pRightX = cx + (cos(rot) * cr * 0.82f).toFloat()
+            val pRightY = cy + (sin(rot) * cr * 0.82f).toFloat()
+            val apexX = cx + sin(p * 3.0).toFloat() * cr * 0.16f
+            val apexY = cy - cr * 0.12f
+            barPath.reset()
+            barPath.moveTo(pTopX, pTopY); barPath.lineTo(pRightX, pRightY); barPath.lineTo(pBotX, pBotY); barPath.lineTo(pLeftX, pLeftY); barPath.close()
+            fillPaint.color = ModeFxConstants.withAlpha(spec.coreColor, fade * 0.10f * glow)
+            canvas.drawPath(barPath, fillPaint)
+            strokePaint.strokeWidth = 2f * density
+            strokePaint.color = ModeFxConstants.withAlpha(spec.coreColor, fade * 0.82f * glow)
+            canvas.drawPath(barPath, strokePaint)
+            strokePaint.strokeWidth = 1.1f * density
+            strokePaint.color = ModeFxConstants.withAlpha(spec.secondaryColor, fade * 0.65f * glow)
+            canvas.drawLine(apexX, apexY, pTopX, pTopY, strokePaint)
+            canvas.drawLine(apexX, apexY, pRightX, pRightY, strokePaint)
+            canvas.drawLine(apexX, apexY, pBotX, pBotY, strokePaint)
+            canvas.drawLine(apexX, apexY, pLeftX, pLeftY, strokePaint)
+            // 飞散旋转棱晶碎片
+            if (spec.showParticles) {
+                val cnt = min(18, spec.particleCount.coerceAtLeast(8))
+                val pSz = spec.particleSize.coerceIn(0.5f, 2.2f)
+                for (i in 0 until cnt) {
+                    val lt = (p - (i % 4) * 0.04f) / 0.86f
+                    if (lt !in 0f..1f) continue
+                    val ang = i * 2.3999632 + 0.4
+                    val dist = (minS * (0.12f + 0.48f * DecelerateInterpolator(1.6f).getInterpolation(lt)))
+                    val sx = cx + (cos(ang) * dist).toFloat()
+                    val sy = cy + (sin(ang) * dist).toFloat()
+                    val sz = (4f + (i % 4) * 2.5f) * density * pSz
+                    val sa = sin(lt * PI).toFloat() * fade
+                    val ss = canvas.save()
+                    canvas.translate(sx, sy)
+                    canvas.rotate(lt * (180f + i * 28f))
+                    barPath.reset()
+                    barPath.moveTo(0f, -sz); barPath.lineTo(sz * 0.8f, sz * 0.5f); barPath.lineTo(-sz * 0.65f, sz * 0.7f); barPath.close()
+                    fillPaint.color = ModeFxConstants.withAlpha(rayColors[i % rayColors.size], sa * 0.45f)
+                    canvas.drawPath(barPath, fillPaint)
+                    strokePaint.strokeWidth = 1f * density
+                    strokePaint.color = ModeFxConstants.withAlpha(spec.coreColor, sa * 0.85f)
+                    canvas.drawPath(barPath, strokePaint)
+                    canvas.restoreToCount(ss)
+                }
+            }
+        }
+        drawSysReadout(canvas, h, cx, cy, p)
+        drawTitleWithExit(canvas, w, h, cx, cy, p, 0.14f, 0.30f, spec.bannerEnabled, boldTf, false)
+        if (spec.showCornerHud) drawCornerHudLock(canvas, w, h, cx, cy, p, false)
+    }
+
+    // 4. 流星陨瀑（9颗拖尾流星雨 + 星际地平弧光 + 闪烁星空）
+    private fun drawMeteorBurst(canvas: Canvas, w: Float, h: Float, p: Float) {
+        val cx = w * 0.5f
+        val cy = h * 0.48f
+        val minS = min(w, h)
+        val env = computeScrimAlpha(p)
+        val glow = spec.glowStrength.coerceIn(0f, 2f)
+        val fade = if (p < 0.80f) min(1f, p / 0.14f) else ((1f - p) / 0.20f).coerceIn(0f, 1f)
+        drawScrim(canvas, w, h, env)
+        if (fade > 0.01f) {
+            // 星际地平线弧光
+            val hr = maxOf(w, h) * 0.86f
+            val hcy = h * 0.88f + hr * 0.82f
+            strokePaint.strokeWidth = 16f * density
+            strokePaint.color = ModeFxConstants.withAlpha(spec.primaryColor, fade * 0.16f * glow)
+            canvas.drawCircle(cx, hcy, hr, strokePaint)
+            strokePaint.strokeWidth = 2.2f * density
+            strokePaint.color = ModeFxConstants.withAlpha(spec.coreColor, fade * 0.62f * glow)
+            canvas.drawCircle(cx, hcy, hr, strokePaint)
+            // 闪烁星海
+            if (spec.showParticles) {
+                for (i in 0 until 18) {
+                    val sx = w * (0.04f + 0.92f * fxHash(i * 13 + 5))
+                    val sy = h * (0.06f + 0.72f * fxHash(i * 29 + 3))
+                    val tw = (sin(p * PI * 4.0 + i * 1.7) * 0.5 + 0.5).toFloat()
+                    val r = (1.5f + fxHash(i * 5) * 2.8f) * density * (0.6f + 0.5f * tw)
+                    if (i % 3 == 0) drawFourPointStar(canvas, sx, sy, r * 2.1f, spec.coreColor, fade * tw * 0.88f)
+                    else {
+                        fillPaint.color = ModeFxConstants.withAlpha(spec.secondaryColor, fade * (0.25f + 0.55f * tw))
+                        canvas.drawCircle(sx, sy, r * 0.65f, fillPaint)
+                    }
+                }
+            }
+            // 9颗长尾斜向流星
+            strokePaint.strokeCap = Paint.Cap.ROUND
+            for (m in 0 until 9) {
+                val startT = (m * 0.075f)
+                val mp = (p - startT) / 0.42f
+                if (mp !in 0f..1f) continue
+                val startX = w * (0.25f + fxHash(m * 17 + 1) * 0.95f)
+                val startY = h * (-0.08f + fxHash(m * 23 + 9) * 0.50f)
+                val dx = -w * 0.78f
+                val dy = h * 0.56f
+                val hx = startX + dx * mp
+                val hy = startY + dy * mp
+                val tailScale = 0.24f + fxHash(m * 11) * 0.14f
+                val tx = hx - dx * tailScale
+                val ty = hy - dy * tailScale
+                val ma = sin(mp * PI).toFloat().coerceIn(0f, 1f) * fade * glow
+                val mg = LinearGradient(
+                    tx, ty, hx, hy,
+                    intArrayOf(
+                        ModeFxConstants.withAlphaInt(spec.primaryColor, 0),
+                        ModeFxConstants.withAlphaInt(if (m % 2 == 0) spec.primaryColor else spec.secondaryColor, (ma * 190f).toInt()),
+                        ModeFxConstants.withAlphaInt(spec.coreColor, (ma * 255f).toInt())
+                    ),
+                    floatArrayOf(0f, 0.72f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                strokePaint.shader = mg
+                strokePaint.strokeWidth = (2.0f + (m % 3) * 0.8f) * density
+                canvas.drawLine(tx, ty, hx, hy, strokePaint)
+                strokePaint.shader = null
+                fillPaint.color = ModeFxConstants.withAlpha(spec.secondaryColor, ma * 0.42f)
+                canvas.drawCircle(hx, hy, 7.5f * density, fillPaint)
+                drawFourPointStar(canvas, hx, hy, 5.5f * density, spec.coreColor, ma * 0.96f)
+            }
+            strokePaint.strokeCap = Paint.Cap.BUTT
+        }
+        drawSysReadout(canvas, h, cx, cy, p)
+        drawTitleWithExit(canvas, w, h, cx, cy, p, 0.16f, 0.34f, false, serifTf, isLightMode)
+        if (spec.showCornerHud) drawCornerHudLock(canvas, w, h, cx, cy, p, isLightMode)
+    }
+
+    // 5. 繁花曼陀罗（双层反向绽放花瓣 + 金蕊 + 旋舞落瓣）
+    private fun drawLotusBurst(canvas: Canvas, w: Float, h: Float, p: Float) {
+        val cx = w * 0.5f
+        val cy = h * 0.48f
+        val minS = min(w, h)
+        val env = computeScrimAlpha(p)
+        val glow = spec.glowStrength.coerceIn(0f, 2f)
+        val spd = spec.speedScale.coerceIn(0.3f, 3f)
+        val bloom = DecelerateInterpolator(2.1f).getInterpolation(min(1f, p / 0.48f))
+        val fade = if (p < 0.78f) min(1f, p / 0.14f) else ((1f - p) / 0.22f).coerceIn(0f, 1f)
+        drawScrim(canvas, w, h, env * 0.92f)
+        if (flashShader != null && fade > 0.01f) {
+            fillPaint.shader = flashShader
+            fillPaint.alpha = (fade * 140f * glow).toInt().coerceIn(0, 255)
+            canvas.drawCircle(cx, cy, minS * 0.56f, fillPaint)
+            fillPaint.shader = null
+            fillPaint.alpha = 255
+        }
+        if (fade > 0.01f) {
+            val petalLenOuter = minS * (0.14f + 0.24f * bloom)
+            val rotA = p * 26f * spd
+            for (i in 0 until 12) {
+                val ps = canvas.save()
+                canvas.translate(cx, cy)
+                canvas.rotate(rotA + i * 30f)
+                barPath.reset()
+                barPath.moveTo(0f, 0f)
+                barPath.quadTo(petalLenOuter * 0.42f, -petalLenOuter * 0.52f, 0f, -petalLenOuter)
+                barPath.quadTo(-petalLenOuter * 0.42f, -petalLenOuter * 0.52f, 0f, 0f)
+                barPath.close()
+                fillPaint.color = ModeFxConstants.withAlpha(if (i % 2 == 0) spec.primaryColor else spec.secondaryColor, fade * 0.22f * glow)
+                canvas.drawPath(barPath, fillPaint)
+                strokePaint.strokeWidth = 1.2f * density
+                strokePaint.color = ModeFxConstants.withAlpha(spec.secondaryColor, fade * 0.52f * glow)
+                canvas.drawPath(barPath, strokePaint)
+                canvas.restoreToCount(ps)
+            }
+            val petalLenInner = petalLenOuter * 0.68f
+            val rotB = -p * 36f * spd + 22f
+            for (i in 0 until 8) {
+                val ps = canvas.save()
+                canvas.translate(cx, cy)
+                canvas.rotate(rotB + i * 45f)
+                barPath.reset()
+                barPath.moveTo(0f, 0f)
+                barPath.quadTo(petalLenInner * 0.34f, -petalLenInner * 0.50f, 0f, -petalLenInner)
+                barPath.quadTo(-petalLenInner * 0.34f, -petalLenInner * 0.50f, 0f, 0f)
+                barPath.close()
+                fillPaint.color = ModeFxConstants.withAlpha(spec.coreColor, fade * 0.20f * glow)
+                canvas.drawPath(barPath, fillPaint)
+                strokePaint.strokeWidth = 1.1f * density
+                strokePaint.color = ModeFxConstants.withAlpha(spec.coreColor, fade * 0.68f * glow)
+                canvas.drawPath(barPath, strokePaint)
+                canvas.restoreToCount(ps)
+            }
+            // 花蕊环
+            val sr = minS * 0.08f * bloom
+            strokePaint.strokeWidth = 1.4f * density
+            strokePaint.color = ModeFxConstants.withAlpha(spec.coreColor, fade * 0.65f)
+            canvas.drawCircle(cx, cy, sr, strokePaint)
+            for (i in 0 until 8) {
+                val a = (p * 1.4 * spd) + i * (PI / 4.0)
+                fillPaint.color = ModeFxConstants.withAlpha(spec.coreColor, fade * 0.90f)
+                canvas.drawCircle(cx + (cos(a) * sr * 1.35f).toFloat(), cy + (sin(a) * sr * 1.35f).toFloat(), 2.2f * density, fillPaint)
+            }
+            // 旋舞散落花瓣
+            if (spec.showParticles) {
+                val cnt = min(16, spec.particleCount.coerceAtLeast(8))
+                val pSz = spec.particleSize.coerceIn(0.5f, 2.2f)
+                for (i in 0 until cnt) {
+                    val lt = (p - (i % 5) * 0.04f) / 0.86f
+                    if (lt !in 0f..1f) continue
+                    val ang = i * 2.3999632 + lt * 1.1
+                    val dist = minS * (0.10f + 0.44f * lt)
+                    val px = cx + (cos(ang) * dist).toFloat()
+                    val py = cy + (sin(ang) * dist).toFloat() - 26f * density * lt
+                    val pr = (5f + (i % 3) * 2.2f) * density * pSz
+                    val pa = sin(lt * PI).toFloat() * fade
+                    val ps = canvas.save()
+                    canvas.translate(px, py)
+                    canvas.rotate(lt * 220f + i * 33f)
+                    barPath.reset()
+                    barPath.moveTo(0f, -pr); barPath.quadTo(pr * 0.7f, 0f, 0f, pr); barPath.quadTo(-pr * 0.7f, 0f, 0f, -pr); barPath.close()
+                    fillPaint.color = ModeFxConstants.withAlpha(if (i % 2 == 0) spec.primaryColor else spec.coreColor, pa * 0.72f)
+                    canvas.drawPath(barPath, fillPaint)
+                    canvas.restoreToCount(ps)
+                }
+            }
+        }
+        drawSysReadout(canvas, h, cx, cy, p)
+        drawTitleWithExit(canvas, w, h, cx, cy, p, 0.16f, 0.34f, false, serifTf, isLightMode)
+        if (spec.showCornerHud) drawCornerHudLock(canvas, w, h, cx, cy, p, isLightMode)
+    }
+
+    // 6. 跃迁星门（3D透视地平网格 + 六边形星门扩张 + 超空间星轨）
+    private fun drawCybergridBurst(canvas: Canvas, w: Float, h: Float, p: Float) {
+        val cx = w * 0.5f
+        val horizonY = h * 0.52f
+        val minS = min(w, h)
+        val env = computeScrimAlpha(p)
+        val glow = spec.glowStrength.coerceIn(0f, 2f)
+        val spd = spec.speedScale.coerceIn(0.3f, 3f)
+        val fade = if (p < 0.80f) min(1f, p / 0.12f) else ((1f - p) / 0.20f).coerceIn(0f, 1f)
+        drawScrim(canvas, w, h, env)
+        if (fade > 0.01f) {
+            // 透视经纬网格
+            strokePaint.strokeWidth = 1.1f * density
+            strokePaint.color = ModeFxConstants.withAlpha(spec.secondaryColor, fade * 0.42f * glow)
+            for (i in -5..5) {
+                val bx = cx + i * (w * 0.26f)
+                canvas.drawLine(cx, horizonY, bx, h, strokePaint)
+            }
+            for (r in 0 until 8) {
+                val t = ((p * 2.2f * spd + r / 8f) % 1f)
+                val y = horizonY + (h - horizonY) * (t * t)
+                strokePaint.strokeWidth = (0.8f + t * 1.4f) * density
+                strokePaint.color = ModeFxConstants.withAlpha(spec.primaryColor, fade * (0.18f + 0.55f * t) * glow)
+                canvas.drawLine(0f, y, w, y, strokePaint)
+            }
+            // 地平光束
+            val hg = LinearGradient(
+                0f, horizonY, w, horizonY,
+                intArrayOf(
+                    ModeFxConstants.withAlphaInt(spec.primaryColor, 0),
+                    ModeFxConstants.withAlphaInt(spec.primaryColor, (fade * 220f * glow).toInt()),
+                    ModeFxConstants.withAlphaInt(spec.coreColor, (fade * 255f * glow).toInt()),
+                    ModeFxConstants.withAlphaInt(spec.secondaryColor, (fade * 220f * glow).toInt()),
+                    ModeFxConstants.withAlphaInt(spec.secondaryColor, 0)
+                ),
+                floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            fillPaint.shader = hg
+            fillPaint.alpha = 255
+            canvas.drawRect(0f, horizonY - 2f * density, w, horizonY + 2f * density, fillPaint)
+            fillPaint.shader = null
+            // 扩张六边形星门
+            val gates = maxOf(2, spec.ringCount.coerceIn(1, 4))
+            for (g in 0 until gates) {
+                val gp = ((p * 1.3f * spd - g * 0.22f) % 1f)
+                if (gp < 0f) continue
+                val hr = minS * (0.14f + 0.62f * (gp * gp))
+                strokePaint.strokeWidth = (1.6f + gp * 1.8f) * density
+                strokePaint.color = ModeFxConstants.withAlpha(if (g % 2 == 0) spec.primaryColor else spec.coreColor, sin(gp * PI).toFloat() * fade * 0.85f * glow)
+                drawPolygonPath(cx, h * 0.48f, hr, 6, -PI / 6.0)
+                canvas.drawPath(barPath, strokePaint)
+            }
+            // 超空间星轨射线
+            if (spec.showParticles) {
+                strokePaint.strokeCap = Paint.Cap.ROUND
+                for (i in 0 until 24) {
+                    val ang = i * (2.0 * PI / 24.0) + fxHash(i * 5) * 0.16
+                    val st = ((p * 1.8f * spd + fxHash(i * 19)) % 1f)
+                    val r0 = minS * (0.06f + 0.56f * (st * st))
+                    val r1 = r0 + minS * (0.05f + 0.18f * st)
+                    strokePaint.strokeWidth = (1f + st * 1.6f) * density
+                    strokePaint.color = ModeFxConstants.withAlpha(if (i % 3 == 0) spec.coreColor else spec.secondaryColor, sin(st * PI).toFloat() * fade * 0.88f * glow)
+                    canvas.drawLine(
+                        cx + (cos(ang) * r0).toFloat(), h * 0.48f + (sin(ang) * r0).toFloat(),
+                        cx + (cos(ang) * r1).toFloat(), h * 0.48f + (sin(ang) * r1).toFloat(),
+                        strokePaint
+                    )
+                }
+                strokePaint.strokeCap = Paint.Cap.BUTT
+            }
+        }
+        drawSysReadout(canvas, h, cx, h * 0.48f, p)
+        drawTitleWithExit(canvas, w, h, cx, h * 0.48f, p, 0.14f, 0.28f, spec.bannerEnabled, boldItalicTf, false)
+        if (spec.showCornerHud) drawCornerHudLock(canvas, w, h, cx, h * 0.48f, p, false)
     }
 }
