@@ -41,7 +41,7 @@ jobs:
             echo "::error::rebase conflict with upstream, manual sync required"
             exit 1
           fi
-          git push origin 1beta
+          git push --force-with-lease origin 1beta
 
       - name: Read version
         id: ver
